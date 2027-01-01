@@ -1,0 +1,10 @@
+# Vosk wake word models
+wakeword-model/
+
+# Android build files
+.gradle/
+build/
+app/build/
+
+# Local configuration
+local.properties
