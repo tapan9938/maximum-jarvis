@@ -5,6 +5,9 @@ import android.app.Activity
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
@@ -37,10 +40,34 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val memory by lazy { JarvisMemory(this) }
     private val defaultEndpoint = "https://jarvis-cloud-rxry.onrender.com/api/chat"
 
+    private lateinit var wakeButton: Button
+    private var wakeActive = false
+    private var wakeReceiverRegistered = false
+
+    private val wakeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == JarvisWakeWordService.ACTION_WAKE) {
+                wakeActive = false
+                if (::wakeButton.isInitialized) wakeButton.text = "START JARVIS LISTENING"
+                status.text = "JARVIS ACTIVATED"
+                startListening()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
         buildUi()
+
+        val wakeFilter = IntentFilter(JarvisWakeWordService.ACTION_WAKE)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(wakeReceiver, wakeFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(wakeReceiver, wakeFilter)
+        }
+        wakeReceiverRegistered = true
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 10)
     }
@@ -66,6 +93,36 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         status = text("SYSTEM READY", 16f, 0xFF63E6A5.toInt()); layout.addView(status)
         val listen = Button(this).apply { text = "🎙  TAP TO TALK"; setOnClickListener { startListening() } }
         layout.addView(listen)
+
+        wakeButton = Button(this).apply {
+            text = "START JARVIS LISTENING"
+            setOnClickListener {
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 10)
+                } else if (wakeActive) {
+                    stopService(Intent(this@MainActivity, JarvisWakeWordService::class.java))
+                    wakeActive = false
+                    text = "START JARVIS LISTENING"
+                    status.text = "WAKE WORD STOPPED"
+                } else {
+                    try {
+                        val serviceIntent = Intent(this@MainActivity, JarvisWakeWordService::class.java)
+                        if (android.os.Build.VERSION.SDK_INT >= 26) {
+                            startForegroundService(serviceIntent)
+                        } else {
+                            startService(serviceIntent)
+                        }
+                        wakeActive = true
+                        text = "STOP JARVIS LISTENING"
+                        status.text = "LOADING WAKE WORD MODEL..."
+                    } catch (e: Exception) {
+                        status.text = "Could not start wake-word service"
+                        wakeActive = false
+                    }
+                }
+            }
+        }
+        layout.addView(wakeButton)
         heard = text("You said: —", 16f); layout.addView(heard)
         reply = text("JARVIS: ନମସ୍କାର! ମୁଁ ପ୍ରସ୍ତୁତ।", 17f); layout.addView(reply)
         layout.addView(Button(this).apply { text = "ENABLE PHONE CONTROL"; setOnClickListener {
@@ -217,6 +274,10 @@ $message
     private fun speak(message: String) { tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply") }
 
     override fun onDestroy() {
+        if (wakeReceiverRegistered) {
+            unregisterReceiver(wakeReceiver)
+            wakeReceiverRegistered = false
+        }
         recognizer?.destroy(); tts?.stop(); tts?.shutdown(); super.onDestroy()
     }
 }
