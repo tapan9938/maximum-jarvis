@@ -31,6 +31,11 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
+    companion object {
+        @Volatile
+        var isVisible = false
+    }
+
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private lateinit var status: TextView
@@ -47,11 +52,25 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private val wakeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == JarvisWakeWordService.ACTION_WAKE) {
-                wakeActive = true
-                if (::wakeButton.isInitialized) wakeButton.text = "STOP JARVIS LISTENING"
-                status.text = "JARVIS ACTIVATED"
-                startListening()
+            when (intent?.action) {
+                JarvisWakeWordService.ACTION_WAKE -> {
+                    wakeActive = true
+                    if (::wakeButton.isInitialized) {
+                        wakeButton.text = "STOP JARVIS LISTENING"
+                    }
+                    status.text = "JARVIS ACTIVATED - SPEAK COMMAND"
+                }
+
+                JarvisWakeWordService.ACTION_COMMAND -> {
+                    val phrase = intent.getStringExtra(
+                        JarvisWakeWordService.EXTRA_COMMAND
+                    ).orEmpty().trim()
+
+                    if (phrase.isNotBlank()) {
+                        heard.text = "You said: $phrase"
+                        handle(phrase)
+                    }
+                }
             }
         }
     }
@@ -61,7 +80,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         tts = TextToSpeech(this, this)
         buildUi()
 
-        val wakeFilter = IntentFilter(JarvisWakeWordService.ACTION_WAKE)
+        val wakeFilter = IntentFilter().apply {
+            addAction(JarvisWakeWordService.ACTION_WAKE)
+            addAction(JarvisWakeWordService.ACTION_COMMAND)
+        }
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             registerReceiver(wakeReceiver, wakeFilter, Context.RECEIVER_NOT_EXPORTED)
         } else {
@@ -69,8 +91,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             registerReceiver(wakeReceiver, wakeFilter)
         }
         wakeReceiverRegistered = true
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 10)
+        }
+
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 11)
+        }
     }
 
     override fun onInit(result: Int) {
@@ -299,6 +327,16 @@ $message
 
     private fun speak(message: String) {
         tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isVisible = true
+    }
+
+    override fun onPause() {
+        isVisible = false
+        super.onPause()
     }
 
     override fun onDestroy() {
