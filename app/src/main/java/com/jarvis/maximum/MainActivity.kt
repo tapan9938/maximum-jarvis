@@ -17,6 +17,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -47,8 +48,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val wakeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == JarvisWakeWordService.ACTION_WAKE) {
-                wakeActive = false
-                if (::wakeButton.isInitialized) wakeButton.text = "START JARVIS LISTENING"
+                wakeActive = true
+                if (::wakeButton.isInitialized) wakeButton.text = "STOP JARVIS LISTENING"
                 status.text = "JARVIS ACTIVATED"
                 startListening()
             }
@@ -77,6 +78,23 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             val odia = tts?.setLanguage(Locale("or", "IN"))
             if (odia == TextToSpeech.LANG_MISSING_DATA || odia == TextToSpeech.LANG_NOT_SUPPORTED)
                 tts?.language = Locale("hi", "IN")
+
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+
+                override fun onDone(utteranceId: String?) {
+                    if (utteranceId == "jarvis_reply") {
+                        runOnUiThread { resumeWakeWord() }
+                    }
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    if (utteranceId == "jarvis_reply") {
+                        runOnUiThread { resumeWakeWord() }
+                    }
+                }
+            })
         }
     }
 
@@ -152,7 +170,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() { status.text = "PROCESSING..." }
-                override fun onError(error: Int) { status.text = "VOICE ERROR $error"; }
+                override fun onError(error: Int) {
+                    status.text = "VOICE ERROR $error"
+                    resumeWakeWord()
+                }
                 override fun onResults(results: Bundle?) {
                     val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                     heard.text = "You said: $phrase"; handle(phrase)
@@ -271,7 +292,14 @@ $message
     }
 
     private fun say(message: String) { reply.text = "JARVIS: $message"; status.text = "READY"; speak(message) }
-    private fun speak(message: String) { tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply") }
+    private fun resumeWakeWord() {
+        if (!wakeActive) return
+        sendBroadcast(Intent(JarvisWakeWordService.ACTION_RESUME).setPackage(packageName))
+    }
+
+    private fun speak(message: String) {
+        tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply")
+    }
 
     override fun onDestroy() {
         if (wakeReceiverRegistered) {

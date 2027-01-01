@@ -5,6 +5,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
 import android.os.Build
 import android.os.IBinder
 import org.json.JSONObject
@@ -21,6 +24,7 @@ class JarvisWakeWordService : Service(), RecognitionListener {
     companion object {
         const val ACTION_WAKE = "com.jarvis.maximum.WAKE_WORD"
         const val ACTION_STOP = "com.jarvis.maximum.STOP_WAKE_WORD"
+        const val ACTION_RESUME = "com.jarvis.maximum.RESUME_WAKE_WORD"
         private const val CHANNEL_ID = "jarvis_wake_channel"
         private const val NOTIFICATION_ID = 7001
         private const val MODEL_URL =
@@ -31,10 +35,25 @@ class JarvisWakeWordService : Service(), RecognitionListener {
     private var model: Model? = null
     @Volatile private var triggered = false
 
+    private val resumeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == ACTION_RESUME && triggered && model != null) {
+                startWakeListening()
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, notification())
+        val filter = IntentFilter(ACTION_RESUME)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(resumeReceiver, filter, RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(resumeReceiver, filter)
+        }
         Thread {
             try {
                 val base = File(filesDir, "jarvis-wakeword")
@@ -76,14 +95,20 @@ class JarvisWakeWordService : Service(), RecognitionListener {
                 if (modelDir == null) throw IllegalStateException("Vosk model not found")
 
                 model = Model(modelDir.absolutePath)
-                val recognizer = Recognizer(model, 16000.0f, "[\"jarvis\"]")
-                speechService = SpeechService(recognizer, 16000.0f)
-                speechService?.startListening(this)
+                startWakeListening()
 
             } catch (e: Exception) {
                 stopSelf()
             }
         }.start()
+    }
+
+    private fun startWakeListening() {
+        val loadedModel = model ?: return
+        triggered = false
+        val recognizer = Recognizer(loadedModel, 16000.0f, "[\"jarvis\"]")
+        speechService = SpeechService(recognizer, 16000.0f)
+        speechService?.startListening(this)
     }
 
     override fun onPartialResult(hypothesis: String?) {
@@ -102,8 +127,8 @@ class JarvisWakeWordService : Service(), RecognitionListener {
             if (text.contains(Regex("\\bjarvis\\b", RegexOption.IGNORE_CASE))) {
                 triggered = true
                 speechService?.stop()
+                speechService = null
                 sendBroadcast(Intent(ACTION_WAKE).setPackage(packageName))
-                stopSelf()
             }
         } catch (_: Exception) {
         }
@@ -127,6 +152,10 @@ class JarvisWakeWordService : Service(), RecognitionListener {
     }
 
     override fun onDestroy() {
+        try {
+            unregisterReceiver(resumeReceiver)
+        } catch (_: Exception) {
+        }
         speechService?.stop()
         speechService = null
         model?.close()
