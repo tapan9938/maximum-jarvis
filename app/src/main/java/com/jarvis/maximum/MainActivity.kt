@@ -34,6 +34,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var reply: TextView
     private lateinit var endpoint: EditText
     private val prefs by lazy { getSharedPreferences("jarvis", MODE_PRIVATE) }
+    private val memory by lazy { JarvisMemory(this) }
     private val defaultEndpoint = "https://jarvis-cloud-rxry.onrender.com/api/chat"
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -115,6 +116,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun handle(raw: String) {
         val c = raw.lowercase(Locale.ROOT).trim()
         when {
+            c.startsWith("remember") || c.contains("ମନେ ରଖ") -> {
+                val fact = raw.replaceFirst(Regex("(?i)^remember(?: that)?\\s*"), "")
+                    .replaceFirst(Regex("^ମନେ\\s*ରଖ\\s*"), "").trim()
+                if (fact.isNotBlank()) {
+                    memory.remember(fact)
+                    say("ଠିକ୍ ଅଛି। ମୁଁ ଏହାକୁ ମନେ ରଖିଲି।")
+                } else say("କ'ଣ ମନେ ରଖିବି କୁହନ୍ତୁ।")
+            }
+            c.contains("what do you remember") || c.contains("show memory") ||
+                c.contains("recall memory") || c.contains("ମୋ କଥା ମନେ ଅଛି") -> {
+                say(memory.recall())
+            }
             c.contains("youtube") || c.contains("ୟୁଟ୍ୟୁବ") -> openUrl("https://youtube.com", "YouTube ଖୋଲୁଛି।")
             c.contains("whatsapp") || c.contains("ହ୍ୱାଟ୍ସଆପ୍") -> openUrl("https://wa.me/", "WhatsApp ଖୋଲୁଛି।")
             c.contains("chrome") || c.contains("browser") || c.contains("ବ୍ରାଉଜର") -> openUrl("https://google.com", "Browser ଖୋଲୁଛି।")
@@ -164,7 +177,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     requestMethod = "POST"; connectTimeout = 15000; readTimeout = 25000
                     doOutput = true; setRequestProperty("Content-Type", "application/json")
                 }
-                val body = JSONObject().put("message", message).put("text", message).toString()
+                val savedMemory = memory.contextForAi()
+                val aiPrompt = if (savedMemory.isNotBlank())
+                    "Saved user memories:\\n$savedMemory\\nUser message: $message"
+                else message
+                val body = JSONObject()
+                    .put("message", aiPrompt)
+                    .put("text", message)
+                    .put("memory", savedMemory)
+                    .toString()
                 conn.outputStream.use { it.write(body.toByteArray()) }
                 val data = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
                 val answer = data.optString("reply", data.optString("response", data.optString("answer", "ମୁଁ ଉତ୍ତର ପାଇଲି ନାହିଁ।")))
