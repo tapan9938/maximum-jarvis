@@ -178,9 +178,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     doOutput = true; setRequestProperty("Content-Type", "application/json")
                 }
                 val savedMemory = memory.contextForAi()
-                val aiPrompt = if (savedMemory.isNotBlank())
-                    "Saved user memories:\\n$savedMemory\\nUser message: $message"
-                else message
+                val aiPrompt = """
+You are MAXIMUM JARVIS, a smart personal AI assistant.
+- Understand the user's intent before answering.
+- Reply naturally and clearly, preferably in Odia.
+- Use saved memories when relevant.
+- Never invent personal facts.
+- Give practical, accurate, beginner-friendly answers.
+- Keep simple answers short.
+- Ask one useful question if the request is unclear.
+
+SAVED USER MEMORIES:
+$savedMemory
+
+CURRENT USER MESSAGE:
+$message
+""".trimIndent()
                 val body = JSONObject()
                     .put("message", aiPrompt)
                     .put("text", message)
